@@ -208,6 +208,7 @@ Use `###` to separate multiple requests. Lines starting with `#` or `//` are com
 
 Cookies from responses are saved to `.http-client/cookies.json` beside the `.rest` file and sent on later requests, so a login request authorises the requests you run after it.
 
+- Requests that run at the same time do not overwrite each other's cookies.
 - A `Cookie` header written in the request takes priority over the saved cookies.
 - The jar holds live session cookies, so it is added to `.http-client/.gitignore` automatically.
 - Delete the jar to log out locally.

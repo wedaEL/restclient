@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::process;
 
-use http_lsp::cookies::{load_cookie_jar, save_cookie_jar};
+use http_lsp::cookies::{load_cookie_jar, save_received, RecordingJar};
 use http_lsp::parser::{
     parse_http_file_with_resolver, HttpMethod, HttpRequest, RequestBody, ResponseHandler,
 };
@@ -181,17 +181,17 @@ fn execute_request(
     http_file_dir: &Path,
 ) -> Result<(), String> {
     use reqwest::blocking::Client;
-    use reqwest_cookie_store::CookieStoreMutex;
     use std::io::Write;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
     let (cookie_store, warning) = load_cookie_jar(http_file_dir);
+    let unreadable = warning.is_some();
     if let Some(warning) = warning {
         eprintln!("{YELLOW}{warning}{RESET}");
     }
-    let jar = Arc::new(CookieStoreMutex::new(cookie_store));
+    let jar = Arc::new(RecordingJar::new(cookie_store));
     let client = Client::builder()
         .cookie_provider(jar.clone())
         .build()
@@ -270,6 +270,10 @@ fn execute_request(
     done.store(true, Ordering::Relaxed);
     let _ = spinner_handle.join();
 
+    // Save before looking at the result: a login can succeed and then fail on its
+    // redirect, or return a truncated body.
+    let cookies_saved = save_received(http_file_dir, &jar.received(), unreadable);
+
     let response = result.map_err(|e| {
         // Walk the error chain to show the root cause (DNS failure, connection refused, etc.)
         let mut msg = e.to_string();
@@ -278,15 +282,11 @@ fn execute_request(
             msg = format!("{msg}\n  → {cause}");
             source = std::error::Error::source(cause);
         }
+        if let Err(save_error) = &cookies_saved {
+            eprintln!("{YELLOW}{save_error}{RESET}");
+        }
         msg
     })?;
-
-    // Save before reading the body, so a truncated response still keeps its cookies.
-    // Reported after the response so the warning is not scrolled away.
-    let cookies_saved = match jar.lock() {
-        Ok(store) => save_cookie_jar(http_file_dir, &store),
-        Err(e) => Err(format!("Failed to save cookies: {e}")),
-    };
 
     let status = response.status();
     let status_code = status.as_u16();
