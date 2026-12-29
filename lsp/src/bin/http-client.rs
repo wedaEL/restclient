@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::process;
 
+use http_lsp::cookies::{load_cookie_jar, save_received, RecordingJar};
 use http_lsp::parser::{
     parse_http_file_with_resolver, HttpMethod, HttpRequest, RequestBody, ResponseHandler,
 };
@@ -185,7 +186,16 @@ fn execute_request(
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    let client = Client::new();
+    let (cookie_store, warning) = load_cookie_jar(http_file_dir);
+    let unreadable = warning.is_some();
+    if let Some(warning) = warning {
+        eprintln!("{YELLOW}{warning}{RESET}");
+    }
+    let jar = Arc::new(RecordingJar::new(cookie_store));
+    let client = Client::builder()
+        .cookie_provider(jar.clone())
+        .build()
+        .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
 
     let method = match request.method {
         HttpMethod::GET => reqwest::Method::GET,
@@ -260,6 +270,10 @@ fn execute_request(
     done.store(true, Ordering::Relaxed);
     let _ = spinner_handle.join();
 
+    // Save before looking at the result: a login can succeed and then fail on its
+    // redirect, or return a truncated body.
+    let cookies_saved = save_received(http_file_dir, &jar.received(), unreadable);
+
     let response = result.map_err(|e| {
         // Walk the error chain to show the root cause (DNS failure, connection refused, etc.)
         let mut msg = e.to_string();
@@ -267,6 +281,9 @@ fn execute_request(
         while let Some(cause) = source {
             msg = format!("{msg}\n  → {cause}");
             source = std::error::Error::source(cause);
+        }
+        if let Err(save_error) = &cookies_saved {
+            eprintln!("{YELLOW}{save_error}{RESET}");
         }
         msg
     })?;
@@ -311,6 +328,10 @@ fn execute_request(
         }
     } else {
         println!("{body}");
+    }
+
+    if let Err(e) = cookies_saved {
+        eprintln!("{YELLOW}{e}{RESET}");
     }
 
     // Execute response handler after displaying the response

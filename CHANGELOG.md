@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+- Cookies persist between requests in `.http-client/cookies.json`, so login sessions work
+
 ## [0.2.1] - 2026-03-14
 
 ### Added
